@@ -135,12 +135,13 @@
     };
     // Namen erlauben spätere Zuordnung (z. B. warm leuchtende Fenster in building-site.js).
     for (const [key, material] of Object.entries(palette)) if (!material.name) material.name = key;
-    function build(w,d,height,type) {
+    function build(w,d,height,type,paint=type) {
       const layout=plan(w,d,height,type), group=new THREE.Group(); group.name=layout.name;
+      const plaster=materials.houses?.[paint] ?? palette.house;
       const data={plan:layout,solids:[],surfaces:[],entries:[],rooms:[]};
       const pieces=[];
       function part(x,y,z,width,rise,depth,material='wood',opts={}) {
-        const mesh=new THREE.Mesh(cube,palette[material]);
+        const mesh=new THREE.Mesh(cube,material==='house' ? plaster : palette[material]);
         mesh.position.set(x,y,z); mesh.scale.set(width,rise,depth); mesh.rotation.y=opts.turn||0;
         mesh.castShadow=true; mesh.receiveShadow=true; group.add(mesh);
         pieces.push({mesh,y0:y-rise/2,y1:y+rise/2,...opts});
@@ -226,7 +227,7 @@
         const shape=new THREE.Shape();shape.moveTo(-span+.32,0);shape.lineTo(span-.32,0);shape.lineTo(0,v.roof-.1);shape.closePath();
         const gableGeometry=new THREE.ExtrudeGeometry(shape,{depth:WALL,bevelEnabled:false});
         for(const sign of [-1,1]) {
-          const mesh=new THREE.Mesh(gableGeometry,palette.house);mesh.position.z=sign*(length/2-.3)-WALL/2;roofGroup.add(mesh);
+          const mesh=new THREE.Mesh(gableGeometry,plaster);mesh.position.z=sign*(length/2-.3)-WALL/2;roofGroup.add(mesh);
           for(const edge of [-1,1]) {
             const trim=new THREE.Mesh(cube,palette.darkWood);trim.position.set(edge*span/2,v.roof/2,sign*length/2);
             trim.scale.set(slope,.13,.16);trim.rotation.z=-edge*angle;roofGroup.add(trim);

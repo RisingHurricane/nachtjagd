@@ -26,7 +26,8 @@
   scene.background = new THREE.Color('#cbd8dc');
   const camera = new THREE.PerspectiveCamera(48, innerWidth / innerHeight, .1, 3500);
   const hemi = new THREE.HemisphereLight(0xf9fbff, 0x6d786c, .7);
-  scene.add(hemi);
+  const interiorExposure = new THREE.AmbientLight(0xffe0c5,0);
+  scene.add(hemi,interiorExposure);
   const sun = new THREE.DirectionalLight(0xfff7e5, .7);
   sun.position.set(-80, 180, 110);
   sun.castShadow = true;
@@ -61,11 +62,25 @@
   const layout = NachtjagdLayout;
   let landmarks = null, buildings = null, mines = null, villageWall = null;
   const { houses, village, castle, naturalHeight } = layout;
+  const south=NachtjagdSouthDistrict;
+  const district=south.place({THREE,scene,anchor:naturalHeight(village.x,village.z)+.35});
+  const [southX0,southZ0,southX1,southZ1]=south.bounds;
+  const southDistance=(x,z)=>Math.max(southX0-x,x-southX1,southZ0-z,z-southZ1,0);
+  function withoutSouth(vertices,indices) {
+    const kept=[];
+    for(let i=0;i<indices.length;i+=3) {
+      const a=indices[i]*3,b=indices[i+1]*3,c=indices[i+2]*3;
+      if(!south.contains((vertices[a]+vertices[b]+vertices[c])/3,(vertices[a+2]+vertices[b+2]+vertices[c+2])/3))
+        kept.push(indices[i],indices[i+1],indices[i+2]);
+    }
+    return kept;
+  }
   function smooth(a, b, value) {
     const t = THREE.MathUtils.clamp((value - a) / (b - a), 0, 1);
     return t * t * (3 - 2 * t);
   }
-  const buildingSpecs=NachtjagdBuildings.describe(houses);
+  const quarterDesign=NachtjagdWinterQuarter.prepareWinterQuarter();
+  const buildingSpecs=NachtjagdBuildings.describe(houses).filter(spec=>!quarterDesign.replaces(spec)&&!south.contains(spec.x,spec.z));
   const churchOrigin={x:91,z:24.5,y:0};
   // Jeder mehrteilige Bau bekommt ein gemeinsames waagerechtes Fundament.
   const pads=buildingSpecs.map(h=>({x:(h.bounds.x0+h.bounds.x1)/2,z:(h.bounds.z0+h.bounds.z1)/2,w:(h.bounds.x1-h.bounds.x0)/2+1,d:(h.bounds.z1-h.bounds.z0)/2+1,y:naturalHeight(h.x,h.z),blend:3}));
@@ -74,7 +89,7 @@
     { x: 91, z: 9, w: 12, d: 17, y: naturalHeight(91,27.5)+.25, blend: 4 },
     { x: castle.x + .7, z: castle.z + 2.3, w: 24.5, d: 26.5, y: castle.height, blend: 10 }
   );
-  pads.push(...pads.splice(0, houses.length));
+  pads.push(...pads.splice(0, buildingSpecs.length));
   const [windX,windZ]=layout.landmarkSites.wind;
   pads.push({x:windX,z:windZ,w:5,d:5,y:naturalHeight(windX,windZ),blend:7});
   const [stoneX,stoneZ]=layout.landmarkSites.stones;
@@ -89,14 +104,17 @@
     }
     return h;
   }
-  const { bridgeSpec,castleRoute,shoreRoute,routes,anchors:roadAnchors }=NachtjagdRoadLayout({ height:unpavedHeight,castle });
+  // Westlich vom Markt folgt der Laufweg dem freien Streifen zwischen beiden Vierteln.
+  const quarterStreet=quarterDesign.village.STREETS[0].p.flatMap(point=>
+    point[0]===44 ? [point,[49,47.25],[54,45.3]] : [point]);
+  const { bridgeSpec,castleRoute,shoreRoute,routes,anchors:roadAnchors }=NachtjagdRoadLayout({height:unpavedHeight,castle,quarterStreet,marketEast:true});
   // Boden 0,35 m über dem Profil: die Fahrbahn (Profil + 0,4) liegt 5 cm darüber, bündig statt erhöht.
   const roadNetwork=NachtjagdRoads.create({ routes,height:unpavedHeight,maxGrade:.18,anchors:roadAnchors,lift:.35 });
-  for(const h of buildingSpecs) {
+  for(const [i,h] of buildingSpecs.entries()) {
     const p=h.approaches[0];
     const road=roadNetwork.segments.filter(s=>!s.bridge).map(s=>roadNetwork.project(s,p.x,p.z)).sort((a,b)=>a.distance-b.distance)[0];
     h.y=road.y+.4;
-    pads[3+h.id].y=h.y;
+    pads[3+i].y=h.y;
   }
   churchOrigin.y=streetHeight(91,27.5)+.25;
   // Zwischen den Straßen eine zusammenhängende Hangfläche statt einzelner tiefer Baugruben.
@@ -156,6 +174,10 @@
     // Das sichtbare Dreiecksraster darf keine Innenräume auffüllen, auch bei altem Browsergelände.
     for(let i=0;i<renderedHeights.length;i++) {
       const x=i%321*5-800,z=Math.floor(i/321)*5-705;
+      const southEdge=southDistance(x,z);
+      if(southEdge===0) {renderedHeights[i]=district.ground(x,z);continue;}
+      const joinWidth=x>southX1?5:12;
+      if(southEdge<joinWidth)renderedHeights[i]=THREE.MathUtils.lerp(district.ground(x,z),renderedHeights[i],smooth(0,joinWidth,southEdge));
       const churchDistance=Math.max(77-x,x-105,-9-z,z-28,0);
       renderedHeights[i]=Math.min(renderedHeights[i],THREE.MathUtils.lerp(churchOrigin.y-.35,renderedHeights[i],smooth(5,14,churchDistance)));
       for(const h of buildingSpecs) {
@@ -173,6 +195,7 @@
   }
   // Dieselben Dreiecke wie im sichtbaren Boden bestimmen Wege und Augenhöhe.
   function groundHeight(x, z) {
+    if(south.contains(x,z))return district.ground(x,z);
     const ix = Math.floor((x + 800) / 5), iz = Math.floor((z + 705) / 5);
     const x0 = ix * 5 - 800, z0 = iz * 5 - 705, tx = (x - x0) / 5, tz = (z - z0) / 5;
     const a = vertexHeight(ix, iz), b = vertexHeight(ix + 1, iz), c = vertexHeight(ix, iz + 1), d = vertexHeight(ix + 1, iz + 1);
@@ -192,9 +215,10 @@
     if(!groundReady) return raw;
     // Höchster Boden im Umkreis von 0,5 m: Zwischen den Fahrbahnpunkten darf keine Geländekante durchstoßen.
     const ground=Math.max(groundHeight(x,z),groundHeight(x+.5,z),groundHeight(x-.5,z),groundHeight(x,z+.5),groundHeight(x,z-.5)),gap=raw-ground-.05;
-    return raw-gap*(1-smooth(.8,1.6,gap));
+    return THREE.MathUtils.lerp(ground+.05,raw-gap*(1-smooth(.8,1.6,gap)),smooth(0,10,southDistance(x,z)));
   }
   function streetHeight(x,z) {
+    if(south.contains(x,z))return null;
     let best=Infinity,y=null;
     for(const segment of roadNetwork.nearby(x,z)) {
       if(segment.bridge) continue;
@@ -204,6 +228,7 @@
     return y===null?null:roadTop(y,x,z);
   }
   function surfaceHeight(x,z,previousFeet) {
+    if(south.contains(x,z))return district.floor(x,z,previousFeet);
     const tower=towerFloor && towerFloor(x,z,previousFeet);
     if(tower!==null && tower!==undefined) return tower;
     const deck=landmarks && landmarks.floor(x,z);
@@ -307,10 +332,13 @@
     labelAnchors.push({ sprite, x, z, height });
   }
   buildings=NachtjagdBuildings.create({THREE,scene,specs:buildingSpecs,height:groundHeight,churchOrigin});
+  const winterQuarter=NachtjagdWinterQuarter.createWinterQuarter({THREE,scene,design:quarterDesign,height:groundHeight});
   // Türlaternen wirken als Lichtquelle, erleuchtete Fenster nur mit einem kleinen Lichthof.
   lampField.add(buildings.nightLamps);
+  lampField.add(district.lamps.map(l=>({...l,r:7,c:[1,.63,.33],k:.74,halo:.7,a:.13,flick:true,kind:'suedkeller'})));
+  lampField.add(district.maze.shafts.map(({door,base})=>({x:door.point[0],y:base+district.shift+2.25,z:door.point[1],
+    r:7,c:[1,.70,.42],k:.76,halo:1.2,a:.16,kind:'kellerzugang'})));
   lampField.add(buildings.windows.map(w=>({...w,shade:false,halo:1.7,a:.17,c:[1,.66,.34],kind:'fenster'})));
-  const houseMeshes=buildings.houses.map(h=>h.model);
   const viaductGroup = new THREE.Group();
   viaductGroup.position.set(viaduct.a[0],0,viaduct.a[1]);
   viaductGroup.rotation.y = -Math.atan2(viaduct.sine,viaduct.cosine); scene.add(viaductGroup);
@@ -370,12 +398,12 @@
     }
   }
   const roadGeometry=new THREE.BufferGeometry();
-  roadGeometry.setAttribute('position',new THREE.Float32BufferAttribute(roadVertices,3)); roadGeometry.setIndex(roadIndices); roadGeometry.computeVertexNormals();
+  roadGeometry.setAttribute('position',new THREE.Float32BufferAttribute(roadVertices,3)); roadGeometry.setIndex(withoutSouth(roadVertices,roadIndices)); roadGeometry.computeVertexNormals();
   roadGeometry.setAttribute('sfInfo',new THREE.Float32BufferAttribute(roadInfo,2));
   const roadMesh=new THREE.Mesh(roadGeometry,materials.path); roadMesh.receiveShadow=true; scene.add(roadMesh); roadMeshes.push(roadMesh);
   roadNetwork.segments.filter(s=>!s.stairs).forEach(skirt);
   const skirtGeometry=new THREE.BufferGeometry();
-  skirtGeometry.setAttribute('position',new THREE.Float32BufferAttribute(skirtVertices,3)); skirtGeometry.setIndex(skirtIndices);
+  skirtGeometry.setAttribute('position',new THREE.Float32BufferAttribute(skirtVertices,3)); skirtGeometry.setIndex(withoutSouth(skirtVertices,skirtIndices));
   // Schneewälle statt senkrechter Seitenwände: flach nach außen abfallend, Farbe wie der Schnee daneben.
   const skirtMaterial=materials.path.clone(); skirtMaterial.side=THREE.DoubleSide; skirtMaterial.name='path-bank';
   const skirtMesh=new THREE.Mesh(skirtGeometry,skirtMaterial); skirtMesh.receiveShadow=true; scene.add(skirtMesh);
@@ -387,10 +415,11 @@
       const bottom=Math.min(groundHeight(bx,bz),top)-.08;
       p.setY(i*2,top); p.setXYZ(i*2+1,bx,bottom,bz);
     });
-    p.needsUpdate=true; skirtGeometry.computeVertexNormals(); skirtGeometry.computeBoundingSphere();
+    p.needsUpdate=true; skirtGeometry.setIndex(withoutSouth(p.array,skirtIndices)); skirtGeometry.computeVertexNormals(); skirtGeometry.computeBoundingSphere();
   }
   updateSkirts();
   for(const tread of stairs.treads) {
+    if(south.contains(tread.x,tread.z))continue;
     const mesh=new THREE.Mesh(boxGeometry,materials.viaduct);
     mesh.rotation.y=-Math.atan2(tread.sin,tread.cos); mesh.receiveShadow=true; scene.add(mesh);
     stairMeshes.push({mesh,tread});
@@ -402,7 +431,6 @@
     }
   }
   refreshStairs();
-  box(82, 41, 2.5, 2.5, 1.2, 'castle');
   // Die beiden Kirchenquader sind durch das begehbare Kirchenmodell ersetzt.
   villageWall=NachtjagdVillageWall.create({THREE,scene,walls:layout.villageWalls,heightAt:groundHeight,village,houses:buildingSpecs});
   mines=NachtjagdMines.create({THREE,scene,mines:layout.mines,heightAt:groundHeight,entranceHeight:(id,x,z)=>streetHeight(x,z)??groundHeight(x,z)+.4});
@@ -434,6 +462,7 @@
     for(let i=0;i<originalTerrainIndex.length;i+=3) {
       const ids=[originalTerrainIndex[i],originalTerrainIndex[i+1],originalTerrainIndex[i+2]];
       const xs=ids.map(j=>positions.getX(j)),zs=ids.map(j=>positions.getZ(j));
+      if(south.contains((xs[0]+xs[1]+xs[2])/3,(zs[0]+zs[1]+zs[2])/3))continue;
       if(!mainBounds.some(b=>Math.max(...xs)>=b.minX&&Math.min(...xs)<=b.maxX&&Math.max(...zs)>=b.minZ&&Math.min(...zs)<=b.maxZ)) {kept.push(...ids);continue;}
       // Nur an den Mündungen ein feines Raster; geschlossene Untertageabschnitte behalten die Schneedecke.
       const n=5;
@@ -466,7 +495,7 @@
   label('Hochgebirge · Norden', -20, -300, 28, 100);
   landmarks=NachtjagdLandmarks.create({THREE,scene,materials,box,label,groundHeight,streetHeight,layout});
   const outdoor=NachtjagdOutdoor.create({THREE,scene,layout,routes,height:groundHeight,clearance:(x,z)=>roadNetwork.clearance(x,z),box,label,houses:[],lightCount:0,
-    occupied:(x,z)=>(x>77&&x<105&&z>-9&&z<28)||buildingSpecs.some(h=>{
+    occupied:(x,z)=>(x>77&&x<105&&z>-9&&z<28)||south.contains(x,z)||quarterDesign.occupied(x,z,2.1)||buildingSpecs.some(h=>{
       const p=h.toLocal(x,z);
       return h.plan.volumes.some(v=>p.x>v.x0-1&&p.x<v.x1+1&&p.z>v.z0-1&&p.z<v.z1+1)||h.approaches.some(a=>Math.hypot(a.x-x,a.z-z)<2);
     })});
@@ -625,7 +654,7 @@
   brushCursor.visible = false; brushCursor.renderOrder = 10; scene.add(brushCursor);
   const keys = new Set();
   const views = {
-    village: { target: [90,groundHeight(90,45),45], distance: 230, yaw: .38, polar: .92, name: 'Bergdorf am Hang · 28 Häuser · drei Tore' },
+    village: { target: [90,groundHeight(90,45),45], distance: 230, yaw: .38, polar: .92, name: 'Bergdorf am Hang · drei Viertel' },
     world: { target: [-25,75,5], distance: 1570, yaw: 0, polar: .62, name: 'Mittelberge und äußerer Hochgebirgsring · lockerer Wald' },
     map: { target: [-25,45,5], distance: 1650, yaw: 0, polar: .12, name: 'Draufsicht · Norden oben · Berge ringsum' },
     castle: { target: [castle.x,castle.height,castle.z], distance: 205, yaw: -.65, polar: 1.05, name: 'Burg auf freiem Felssporn · Zugang über das Viadukt' },
@@ -638,25 +667,41 @@
     viaduct: { target: [-165,65,-130], distance: 220, yaw: 1.2, polar: 1.15, name: 'Viadukt · sieben Bögen · begehbarer Burgweg' }
   };
   views.church={target:[91,churchOrigin.y+11,9],distance:58,yaw:.6,polar:1.17,name:'Kirche · begehbares Schiff und Glockenvorraum'};
-  const sampleHouse=buildings.houses[7];
-  views.house={target:[sampleHouse.spec.x,sampleHouse.spec.y+5,sampleHouse.spec.z],distance:36,yaw:.65,polar:1.05,name:'Dorfhäuser · offene Türen, Treppen und Mobiliar'};
-  for(const [value,text] of [['church','Kirche'],['churchwalk','Kirche betreten'],['house','Dorfhaus'],['housewalk','Dorfhaus betreten'],['minewalk','Mine betreten'],['wallwalk','Dorfmauer betreten']]) {const option=document.createElement('option');option.value=value;option.textContent=text;document.querySelector('#place-view').append(option);}
+  const quarterSample=winterQuarter.getSample();
+  views.house={target:[quarterSample.center[0],quarterSample.y+5,quarterSample.center[1]],distance:67,yaw:.65,polar:1.05,name:'Kirchenviertel · Winterfassaden und möblierte Häuser'};
+  const eastSample=winterQuarter.getSample(44);
+  views.east={target:[eastSample.center[0]+25,eastSample.y+4,eastSample.center[1]-8],distance:112,yaw:.74,polar:.94,name:'Marktgasse Ost · Blöcke 9, 11 und 13'};
+  views.south={target:[58,groundHeight(58,64)+4,64],distance:102,yaw:-.68,polar:.82,name:'Südviertel · Häuser und Kellergänge'};
+  const southEntry=district.houseEntry(11);
+  const cellarEntry=district.maze.shafts.find(s=>s.house===69).door;
+  for(const [value,text] of [['east','Marktgasse Ost'],['eastwalk','Haus an der Marktgasse betreten'],['south','Südviertel'],['southwalk','Haus im Südviertel betreten'],['cellarwalk','Zum Kellerzugang'],['church','Kirche'],['churchwalk','Kirche betreten'],['house','Dorfhaus'],['housewalk','Dorfhaus betreten'],['minewalk','Mine betreten'],['wallwalk','Dorfmauer betreten']]) {const option=document.createElement('option');option.value=value;option.textContent=text;document.querySelector('#place-view').append(option);}
   function setView(view) {
-    const walking = ['walk','forest','bridgewalk','stairswalk','churchwalk','housewalk','minewalk','wallwalk'].includes(view);
+    const walking = ['walk','forest','bridgewalk','stairswalk','churchwalk','housewalk','minewalk','wallwalk','eastwalk','southwalk','cellarwalk'].includes(view);
+    camera.fov=walking ? 62 : 48;
+    camera.updateProjectionMatrix();
     if (walking && editing) toggleEditor(false);
-    mode = walking ? 'walk' : view; keys.clear(); labels.visible = !walking && !editing && !['church','house','wind','stones','ruin','lakeside','mines','northmine','gondola','talstation','jeep','boats','carts','peaks','valley','watchtower'].includes(view); grid.visible = editing || view === 'map';
+    mode = walking ? 'walk' : view; keys.clear(); labels.visible = !walking && !editing && !['church','house','east','south','wind','stones','ruin','lakeside','mines','northmine','gondola','talstation','jeep','boats','carts','peaks','valley','watchtower'].includes(view); grid.visible = editing || view === 'map';
     document.querySelectorAll('[data-view]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.view === view)));
     if (walking) {
-      const entry=sampleHouse.data.entries[0].inside,houseStart=sampleHouse.spec.toWorld(entry.x,entry.z);
+      const houseStart=winterQuarter.getSample(view==='eastwalk'?44:undefined);
       const mineEntry=mines.entrance('mine-west'),wallEntry=villageWall.stairs[0].start;
-      const start = view==='minewalk' ? [mineEntry.x,mineEntry.z] : view==='wallwalk' ? [wallEntry.x,wallEntry.z] : view === 'churchwalk' ? [91,21.5] : view === 'housewalk' ? [houseStart.x,houseStart.z] : view === 'bridgewalk' ? viaduct.point(viaduct.length-4) : view === 'forest' ? [221,60] : view === 'stairswalk' ? [120,58] : [90,45];
+      const start = {
+        cellarwalk:cellarEntry.point, southwalk:southEntry.inside, eastwalk:houseStart.start.p, housewalk:houseStart.start.p,
+        minewalk:[mineEntry.x,mineEntry.z], wallwalk:[wallEntry.x,wallEntry.z], churchwalk:[91,21.5],
+        bridgewalk:viaduct.point(viaduct.length-4), forest:[221,60], stairswalk:[120,58],
+      }[view] ?? [90,45];
       const [x,z] = start;
-      camera.position.set(x, gameFloor(x,z) + 1.75, z); walkingYaw = view === 'housewalk' ? Math.PI+sampleHouse.spec.rotation : view === 'bridgewalk' ? Math.atan2(-viaduct.cosine,-viaduct.sine) : view === 'forest' ? .55 : view === 'stairswalk' ? 0 : Math.PI; pitch = view === 'stairswalk' ? -.24 : 0;
+      camera.position.set(x, gameFloor(x,z) + 1.75, z); walkingYaw = ['housewalk','eastwalk'].includes(view) ? houseStart.yaw : view === 'bridgewalk' ? Math.atan2(-viaduct.cosine,-viaduct.sine) : view === 'forest' ? .55 : view === 'stairswalk' ? 0 : Math.PI; pitch = view === 'stairswalk' ? -.24 : 0;
+      if(view==='cellarwalk')walkingYaw=Math.atan2(cellarEntry.inside[0]-x,cellarEntry.inside[1]-z);
+      if(view==='southwalk')walkingYaw=Math.atan2(x-southEntry.point[0],z-southEntry.point[1]);
       if(view==='minewalk')walkingYaw=mineEntry.yaw;
       if(view==='wallwalk')walkingYaw=Math.atan2(villageWall.stairs[0].end.x-x,villageWall.stairs[0].end.z-z);
       status.textContent = view === 'stairswalk' ? 'Auf der Dorftreppe · begehbare Stufen · Augenhöhe 1,75 m' : view === 'bridgewalk' ? 'Auf dem Viadukt · zur Burg · Augenhöhe 1,75 m' : view === 'forest' ? 'Im Wald · unter den Baumkronen · Augenhöhe 1,75 m' : 'Im Dorf · Augenhöhe 1,75 m';
       if(view==='minewalk')status.textContent='Westmine · Abstieg zu Hauptgang, Kammern und Siegel';
       if(view==='wallwalk')status.textContent='Dorfmauer · vier Treppen und begehbarer Wehrgang';
+      if(view==='eastwalk')status.textContent='Marktgasse Ost · Diele und Treppe';
+      if(view==='southwalk')status.textContent='Südviertel · Diele und Treppe';
+      if(view==='cellarwalk')status.textContent='Südviertel · Eingang zu den Kellergängen';
       help.textContent = 'WASD / Pfeiltasten: gehen · Ziehen: umsehen · Shift: schneller · Esc: Übersicht';
     } else {
       const preset = views[view]; target.fromArray(preset.target); ({ yaw, polar, distance } = preset);
@@ -713,6 +758,8 @@
     if (x < -465 || x > 340 || z < -340 || z > 365) return true;
     // Stämme und überirdische Baukörper blockieren keine Personen unter ihrer Grundfläche.
     if(mines && mines.indoor(x,feet,z))return mines.blocked(x,z,feet);
+    if(south.contains(x,z)&&district.blocked(x,z,feet))return true;
+    if(south.contains(x,z)&&feet<district.maze.top+district.shift+.12&&district.indoor(x,feet,z))return false;
     if (groundHeight(x, z) < .35 && landmarks.floor(x,z)===null) return true;
     if (viaduct.collides(x,z,feet)) return true;
     if (towerBlocked && towerBlocked(x,z,feet)) return true;
@@ -722,6 +769,7 @@
     if (villageWall && villageWall.blocked(x,z,feet)) return true;
     if (castleSite.walk && castleSite.walk.blocked(x,z,feet)) return true;
     if (buildings && buildings.blocked(x,z,feet)) return true;
+    if (winterQuarter.blocked(x,z,feet)) return true;
     return (collisionBuckets.get(Math.floor(x/16)+','+Math.floor(z/16))||[]).some(c => {
       const dx = x - c.x, dz = z - c.z, cosine = Math.cos(c.rotation), sine = Math.sin(c.rotation);
       return Math.abs(cosine * dx - sine * dz) < c.w + .45 && Math.abs(sine * dx + cosine * dz) < c.d + .45;
@@ -797,6 +845,8 @@
     editStatus.textContent = message || (terrainModel.changedCount ? 'Dein Gelände ist in diesem Browser gespeichert.' : 'Ausgangsform geladen.');
   }
   function persistTerrain() {
+    try { winterQuarter.replant(); }
+    catch { updateEditorStatus('Der neue Hang ist an einem Hauseingang zu steil.'); return; }
     try { localStorage.setItem(storageKey, terrainModel.serialize()); updateEditorStatus(); }
     catch { updateEditorStatus('Browser-Speicher nicht verfügbar. Bitte deinen Entwurf als Datei speichern.'); }
   }
@@ -921,7 +971,8 @@
     } else if (mode === 'walk') {
       const forward = Number(keys.has('w') || keys.has('arrowup')) - Number(keys.has('s') || keys.has('arrowdown'));
       const side = Number(keys.has('d') || keys.has('arrowright')) - Number(keys.has('a') || keys.has('arrowleft'));
-      const speed = (keys.has('shift') ? 12 : 5) * dt / (Math.hypot(forward, side) || 1);
+      const indoorWalk = world.inHouse(camera.position.x,camera.position.y-1.75,camera.position.z);
+      const speed = (indoorWalk ? (keys.has('shift') ? 4.8 : 3.4) : (keys.has('shift') ? 12 : 5)) * dt / (Math.hypot(forward, side) || 1);
       const dx = (Math.sin(walkingYaw) * forward - Math.cos(walkingYaw) * side) * speed;
       const dz = (Math.cos(walkingYaw) * forward + Math.sin(walkingYaw) * side) * speed;
       const feet = camera.position.y - 1.75;
@@ -934,8 +985,12 @@
       camera.position.set(target.x + distance * Math.sin(polar) * Math.sin(yaw), target.y + distance * Math.cos(polar), target.z + distance * Math.sin(polar) * Math.cos(yaw));
       camera.lookAt(target);
     }
-    if(!gameplay?.active) {buildings.update(camera.position.x,camera.position.y-1.75,camera.position.z);mines.update(camera.position.x,camera.position.y-1.75,camera.position.z);}
-    outdoor.update(camera,gameplay?.active?sky.state.night:layoutSky.night,gameplay?.active?world.indoor(camera.position.x,camera.position.y-1.75,camera.position.z):0);
+    if(!gameplay?.active) {buildings.update(camera.position.x,camera.position.y-1.75,camera.position.z);winterQuarter.update(camera.position.x,camera.position.y-1.75,camera.position.z);district.update(camera.position.x,camera.position.y-1.75,camera.position.z);mines.update(camera.position.x,camera.position.y-1.75,camera.position.z);}
+    const night=gameplay?.active?sky.state.night:layoutSky.night;
+    const inHouse=world.inHouse(camera.position.x,camera.position.y-1.75,camera.position.z);
+    const exposure=inHouse ? .52-.20*night : 0;
+    interiorExposure.intensity+=(exposure-interiorExposure.intensity)*(1-Math.exp(-dt*8));
+    outdoor.update(camera,night,gameplay?.active?world.indoor(camera.position.x,camera.position.y-1.75,camera.position.z):0);
     // Wie im Altay-Spiel: Schatten zwischenspeichern. Bewegte Gegner höchstens
     // zehnmal pro Sekunde, ruhige Layoutansichten nur bei Kamera-/Geländeänderungen.
     if(now-shadowTime>(gameplay?.active?100:400) || Math.hypot(camera.position.x-shadowX,camera.position.z-shadowZ)>6) {
@@ -968,8 +1023,14 @@
     const check = (name, passed, value) => checks.push({ name, passed, value });
     const heightValues = Array.from(positions.array).filter((value, i) => i % 3 === 1);
     check('Gelände hat Höhenunterschiede', Math.max(...heightValues) - Math.min(...heightValues) > 100, [Math.min(...heightValues), Math.max(...heightValues)]);
-    const villageHeights = houses.map(h => groundHeight(h[0],h[1]));
-    check('Dorf am sanften Hang mit mehr Hausformen', houses.length >= 28 && Math.max(...villageHeights) - Math.min(...villageHeights) < 10, { houses: houses.length, heightSpan: Math.max(...villageHeights) - Math.min(...villageHeights) });
+    const villageSites=[
+      ...buildingSpecs.map(house=>[house.x,house.z]),
+      ...winterQuarter.houses.map(house=>house.center),
+      ...NachtjagdSouthData.data.houses.map(({q})=>q.reduce(([x,z],p)=>[x+p[0]/q.length,z+p[1]/q.length],[0,0])),
+    ];
+    const villageHeights=villageSites.map(([x,z])=>groundHeight(x,z));
+    const heightSpan=Math.max(...villageHeights)-Math.min(...villageHeights);
+    check('Dorfhäuser verteilen sich über mehrere Geländehöhen', villageSites.length>=28&&Number.isFinite(heightSpan)&&heightSpan>2, { houses:villageSites.length,heightSpan });
     check('Burghof auf Felssporn', Math.abs(groundHeight(castle.x,castle.z) - castle.height) < .01, groundHeight(castle.x,castle.z));
     check('Großer See im Südwesten mit abgesenktem Bett', groundHeight(-210,220) < -4 && layout.lakeDistance(-310,130) < 0, groundHeight(-210,220));
     check('Aufgelichteter Wald mit freiem Raum unter den Kronen', treeCount > 2500 && treeCount <= 3480 && treePlacements.every(t => t.clearance >= 4), treeCount);
@@ -1006,7 +1067,8 @@
     for(const segment of roadNetwork.segments) {
       if(segment.bridge) continue;
       const a=roadNetwork.nodes[segment.a],b=roadNetwork.nodes[segment.b],x=(a.x+b.x)/2,z=(a.z+b.z)/2;
-      if(blocked(x,z,(a.y+b.y)/2+.4)) extraBlocked.push({route:segment.id,x,z});
+      // Das Südviertel liefert innerhalb seines Umrisses eigene Straßen und Treppen.
+      if(!south.contains(x,z)&&blocked(x,z,(a.y+b.y)/2+.4)) extraBlocked.push({route:segment.id,x,z});
     }
     check('Zusätzliche Straßen sind frei begehbar',extraBlocked.length===0,extraBlocked.slice(0,10));
     check('Verbindungen Dorf–Burg und Dorf–See sind begehbar', routeBlocked.length === 0, routeBlocked.slice(0,10));
@@ -1048,7 +1110,7 @@
   }
   // Der Weltadapter hält Spielregeln unabhängig von späteren Burg-/Kirchenmodellen.
   const shotMeshes=[];
-  scene.traverse(child=>{ if(child.isMesh && !child.userData.building && !child.userData.mine && !child.userData.villageWall && child!==ground && child!==mineRim && child!==lake && child!==forest && child!==undergrowth) shotMeshes.push(child); });
+  scene.traverse(child=>{ if(child.isMesh && !child.userData.building && !child.userData.mine && !child.userData.villageWall && (!child.userData.southDistrict||!child.material.transparent) && child!==ground && child!==mineRim && child!==lake && child!==forest && child!==undergrowth) shotMeshes.push(child); });
   // Baukörper behalten ihre Originalnetze für Schussabfragen und Geländeanker.
   // Sichtbar sind wenige Instanznetze je Material statt hunderter Einzelwürfel und Kanten.
   const boxBatches=[];
@@ -1072,7 +1134,7 @@
   }
   updateBoxBatches();
   const shotRay=new THREE.Raycaster();
-  const terrainRay=NachtjagdTerrainRay.create({THREE,heightAtGrid:vertexHeight,cutTerrain:(x,z)=>mines.cutTerrain(x,z)});
+  const terrainRay=NachtjagdTerrainRay.create({THREE,heightAtGrid:vertexHeight,cutTerrain:(x,z)=>south.contains(x,z)||mines.cutTerrain(x,z)});
   // Wo die Straße höher oder tiefer als das Gelände liegt, läuft der Rand 2,5 m lang als Rampe aus.
   // Sonst bliebe an der Kante eine Stufe, die Spielfigur und Gegner nicht überwinden.
   const SHOULDER=2.5;
@@ -1104,6 +1166,9 @@
     if(wf!==null && wf!==false)return wf;
     const bf=buildings && buildings.floor(x,z,previousFeet);
     if(bf!==null && bf!==false) return bf;
+    const qf=winterQuarter.floor(x,z,previousFeet);
+    if(qf!==null)return qf;
+    if(south.contains(x,z))return district.floor(x,z,previousFeet);
     const y=shoulderHeight(x,z,surfaceHeight(x,z,previousFeet));
     const cf=castleSite.walk && castleSite.walk.floor(x,z,previousFeet===undefined?y:previousFeet);
     if(!cf) return y;
@@ -1145,16 +1210,18 @@
     objectives:[{id:'church',name:'Kirche',x:91,z:-1.1},{...mines.seal('mine-west'),id:'mine',name:'Westmine',guard:'deep'},{id:'castle',name:'Burg',x:castleSeal.x,z:castleSeal.z,guard:'alpha'}],
     waterDepth:(x,z)=>layout.lakeDistance(x,z)<0&&offIsland(x,z)?1:0,waterLevel:.09,boatOk,onRoad:(x,z)=>streetHeight(x,z)!==null,
     bell:{x:91,z:22.5},
-    tick:(x,y,z)=>{castleSite.update(x,y,z);buildings.update(x,y,z);mines.update(x,y,z);},
-    indoor:(x,y,z)=>Math.max(castleSite.indoor(x,y,z),buildings.indoor(x,y,z),Number(mines.indoor(x,y,z))),
-    ceiling:(x,z,feet)=>{const y=mines.floor(x,z,feet);return y===null?null:y+3.2;},
+    tick:(x,y,z)=>{castleSite.update(x,y,z);buildings.update(x,y,z);winterQuarter.update(x,y,z);district.update(x,y,z);mines.update(x,y,z);},
+    indoor:(x,y,z)=>Math.max(castleSite.indoor(x,y,z),buildings.indoor(x,y,z),winterQuarter.indoor(x,y,z),district.indoor(x,y,z),Number(mines.indoor(x,y,z))),
+    inHouse:(x,y,z)=>Math.max(buildings.inHouse(x,y,z),winterQuarter.indoor(x,y,z),district.inHouse(x,y,z)),
+    ceiling:(x,z,feet)=>{const y=mines.floor(x,z,feet);return y===null?(winterQuarter.ceiling(x,z,feet)??(south.contains(x,z)?district.ceiling(x,z,feet):null)):y+3.2;},
     rayDistance(origin,direction,maxRange) {
       shotRay.set(new THREE.Vector3(origin.x,origin.y,origin.z),new THREE.Vector3(direction.x,direction.y,direction.z).normalize());
       shotRay.near=.05; shotRay.far=maxRange;
       const castleHits=castleSite.walk && castleSite.walk.near(origin.x,origin.z)?castleSite.targets():[];
       const terrainHit=terrainRay.distance(origin,shotRay.ray.direction,maxRange);
       shotRay.far=terrainHit;
-      return shotRay.intersectObjects(shotMeshes.concat(castleHits,buildings.targets(),mines.root.children.filter(o=>o.isMesh),villageWall.targets()),false)[0]?.distance ?? terrainHit;
+      shotRay.far=district.rayDistance(shotRay);
+      return shotRay.intersectObjects(shotMeshes.concat(castleHits,buildings.targets(),winterQuarter.targets(),mines.root.children.filter(o=>o.isMesh),villageWall.targets()),false)[0]?.distance ?? shotRay.far;
     },
     spawnEnemy(p,random) {
       if(mines.indoor(p.x,p.y,p.z)) {
@@ -1176,7 +1243,7 @@
       return null;
     }
   };
-  Object.assign(world,NachtjagdSpots.build({layout,blocked,floor:gameFloor,boatOk,routes,mineRoutes:mines.points,mineCaches:mines.caches}));
+  Object.assign(world,NachtjagdSpots.build({layout:{...layout,houses:buildingSpecs.map(h=>houses[h.id])},blocked,floor:gameFloor,boatOk,routes,mineRoutes:mines.points,mineCaches:mines.caches}));
   if(world.gondola) { const [a,b]=world.gondola.stations,yaw=Math.atan2(b.x-a.x,b.z-a.z); gondolaPads=world.gondola.stations.map(s=>({x:s.x,z:s.z,y:Number.isFinite(s.y)?s.y:groundHeight(s.x,s.z),c:Math.cos(yaw),s:Math.sin(yaw)})); } // Truhen, Händler, Schmied, Bildstöcke, Angelplätze, Notizen, Reliquien
   scene.updateMatrixWorld(true);
   world.checks=[{name:'Dorfstart frei',passed:!blocked(90,45,gameFloor(90,45))},...world.objectives.map(o=>({name:o.name+'-Siegel erreichbar',passed:!blocked(o.x,o.z,gameFloor(o.x,o.z))})),{name:'Glockenplatz frei',passed:!blocked(world.bell.x,world.bell.z,gameFloor(world.bell.x,world.bell.z))},{name:'Spielorte frei',passed:[...world.loots,...world.shrines,...world.fishSpots,world.merchant,world.smith].every(p=>!blocked(p.x,p.z,gameFloor(p.x,p.z)))}];
@@ -1268,7 +1335,7 @@
       world.checks.push({name,passed:Math.hypot(p.x-end[0],p.z-end[1])<.5});
     }
     world.checks.push({name:'Kirchenmauer hält Schüsse auf',passed:world.rayDistance({x:91,y:churchOrigin.y+2,z:10},{x:1,y:0,z:0},30)<8});
-    globalThis.NachtjagdDebug={colliders,villageWall,mines,landmarks,buildings,buildingSpecs,churchOrigin,castleSite,renderer,sky,world,THREE,scene,camera,roadNetwork,clearWalk,gameFloor,groundHeight,streetHeight,stairs,viaduct,surfaceHeight,get gameplay(){return gameplay;}}; // Prüfhaken für automatische Durchläufe (nur mit ?test)
+    globalThis.NachtjagdDebug={colliders,villageWall,mines,landmarks,buildings,winterQuarter,district,buildingSpecs,churchOrigin,castleSite,renderer,sky,world,THREE,scene,camera,roadNetwork,clearWalk,gameFloor,groundHeight,streetHeight,stairs,viaduct,surfaceHeight,get gameplay(){return gameplay;}}; // Prüfhaken für automatische Durchläufe (nur mit ?test)
     const report=document.createElement('pre'); report.id='game-tests'; report.hidden=true; report.textContent=JSON.stringify({checks:world.checks}); document.body.append(report);
   }
   if(new URLSearchParams(location.search).get('play')==='1') gameplay.start();
