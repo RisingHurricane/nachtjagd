@@ -520,7 +520,8 @@ globalThis.NachtjagdPlay = {
       viewY=viewY===null||!p.onGround||p.ride||Math.abs(eyeY-viewY)>1?eyeY:viewY+(eyeY-viewY)*(1-Math.exp(-dt*22));
       camera.position.set(p.x,viewY,p.z);
       camera.lookAt(p.x+Math.sin(p.yaw)*Math.cos(p.pitch),viewY+Math.sin(p.pitch),p.z+Math.cos(p.yaw)*Math.cos(p.pitch));
-      const targetFov=aiming?(current.current===2?26:62):74;
+      const indoors=world.inHouse?.(p.x,p.y,p.z)>0;
+      const targetFov=aiming ? (current.current===2?26:62) : (indoors?80:74);
       camera.fov+=(targetFov-camera.fov)*Math.min(1,dt*12); camera.updateProjectionMatrix();
       weaponView.update(current,dt,aiming,Math.hypot(p.vx,p.vz)>.2?1:0);
       ui.update(current,dt);

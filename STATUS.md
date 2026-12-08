@@ -246,6 +246,8 @@ Der folgende frühere Stand beschreibt den separaten Prototyp unter `public/` un
 
 ## Übergabe-Log
 
+- 2026-12-08 · Claude · Version 40 von ChatGPT/Codex (Commit 9b9013b „Lebendiges Bergdorf mit begehbaren Dorfhäusern“, Autor SchuleSS26, 30.11.) lag nur auf gh-pages. Unverändert nach `public/entwurf/` übernommen, damit die nächste Veröffentlichung sie nicht überschreibt. Inhalt: Winterviertel aus dem Dorfplan (`quarter/`: Baukörper, Raum- und Möbelplan, Innenrundgang, Terrassen), Südviertel mit Kellergängen (`south-district*.js`), Kerzen in Innenräumen, Hausfarben, langsameres Gehen und weiteres Sichtfeld in Häusern, Straßen an das Viertel angepasst; `blockout.js` wird jetzt über `play-entry.js` als Modul geladen. Geprüft: `npm test` 223 grün, Browser 23/86 grün, keine Konsolenfehler. Es fehlen eigene Tests für die neuen Module und Einträge in STATUS.md durch Codex. Ladezeit im Testbrowser 21 s → 26 s, Download 7 → 11 MB.
+
 - 2026-11-28 · Claude · Schießen beim Zielen: Browser melden eine zweite Maustaste (links, während rechts gehalten wird) nicht als pointerdown. `gameplay.js` wertet jetzt zusätzlich mousedown/mouseup und die Tastenmaske in pointermove aus. Im Browser geprüft: mit gehaltener rechter Taste löst die linke einen Schuss aus. Cache-Version 39.
 
 - 2026-11-28 · Claude · Geländewagen fährt wie Gehen (Wunsch Light): W/A/S/D relativ zur Blickrichtung, die Maus gibt die Richtung vor, der Wagen dreht sich zügig (2,6 rad/s) dorthin und fährt; S allein fährt rückwärts ohne zu drehen; Shift schneller (Straße 16, Gelände 11 m/s), Leertaste bremst. Kein Rutschen, kein Wenderadius, der Blick dreht nicht mehr mit dem Wagen. Alte Lenkphysik und ihre Tests ersetzt. 223 grün, Browser 23/166 grün. Cache-Version 38.

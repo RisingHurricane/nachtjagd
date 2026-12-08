@@ -104,19 +104,22 @@
   }
 
   function create({THREE:T,scene,specs,height,churchOrigin}) {
-    const builder=root.NachtjagdVillageHouses.create(T),sources=[],houses=[];
+    const palette=root.NachtjagdWinterQuarter?.HOUSE_PLASTER ?? ['#d9ccb9','#c6c0b8','#b8b6b0','#d1c5b6'];
+    const plaster=palette.map(color=>new T.MeshLambertMaterial({name:'house',color}));
+    const builder=root.NachtjagdVillageHouses.create(T,{houses:plaster}),sources=[],houses=[];
     const group=new T.Group();group.name='VillageBuildings';scene.add(group);
     const stone=new T.MeshLambertMaterial({name:'foundation',color:0x9b9e9d});
     // Nachtlicht wie im Altay-Original: ein Teil der Fenster leuchtet warm (reproduzierbar nach Lage gestreut),
     // neben jeder Haustür hängt eine kleine Laterne. Die Lichtwirkung selbst kommt aus dem Lampenfeld (lamp-field.js).
-    const litGlass=new T.MeshLambertMaterial({color:0x2a1d12,emissive:0xffb35c,emissiveIntensity:.2,transparent:true,opacity:.94,side:T.DoubleSide});
+    const litGlass=new T.MeshLambertMaterial({color:0x2a1d12,emissive:0xffb35c,emissiveIntensity:.2,transparent:true,opacity:.27,depthWrite:false,side:T.DoubleSide});
     litGlass.name='litGlass';
     const lanternGlass=new T.MeshLambertMaterial({color:0x3a2a14,emissive:0xffc477,emissiveIntensity:.3});lanternGlass.name='doorLantern';
     const lanternIron=new T.MeshLambertMaterial({color:0x2b2f2d});
     const windows=[],nightLamps=[],point=new T.Vector3();
     const lit=(x,z)=>{const h=Math.abs(Math.sin(x*12.9898+z*78.233)*43758.5453)%1;return h<.62;};
     for(const spec of specs) {
-      const model=builder.build(spec.w,spec.d,spec.height,spec.type),data=model.userData.house;
+      const paint=root.NachtjagdWinterQuarter?.plasterIndex?.(spec.id) ?? spec.id%plaster.length;
+      const model=builder.build(spec.w,spec.d,spec.height,spec.type,paint),data=model.userData.house;
       // Keine eigenen Lichter pro Haus: ein kleiner gemeinsamer Innenlicht-Pool.
       const remove=[];model.traverse(o=>{if(o.isLight)remove.push(o);});remove.forEach(o=>o.parent.remove(o));
       for(const v of spec.plan.volumes) {
@@ -212,7 +215,8 @@
     function setNight(k) {
       litGlass.emissiveIntensity=.12+1.05*k;lanternGlass.emissiveIntensity=.25+1.2*k;
     }
-    return {houses,ready,floor,blocked,indoor,update,setNight,windows,nightLamps,group,churchGroup,get church(){return church;},get failed(){return churchFailure;},
+    return {houses,ready,floor,blocked,indoor,inHouse:(x,y,z)=>Number(near(x,z).some(h=>h.indoor(x,y,z))),
+      update,setNight,windows,nightLamps,group,churchGroup,get church(){return church;},get failed(){return churchFailure;},
       targets:()=>[...group.children,...churchGroup.children],
       refresh:()=>{merge(T,sources,group);if(church)merge(T,[church.root],churchGroup);}};
   }

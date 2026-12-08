@@ -501,11 +501,14 @@
       let dz = Math.cos(p.yaw) * f + Math.sin(p.yaw) * s;
       const length = Math.hypot(dx, dz);
       if (length > 1) { dx /= length; dz /= length; }
-      const speed = (input.sprint && f > 0 && !input.aim ? 10.4 : 6.3) * (input.aim ? 0.55 : 1) * (p.slowT > 0 ? 0.62 : 1);
+      const indoors = world.inHouse?.(p.x,p.y,p.z) > 0;
+      const sprint = input.sprint && f > 0 && !input.aim;
+      const speed = (indoors ? (sprint ? 4.8 : 3.5) : (sprint ? 10.4 : 6.3)) *
+        (input.aim ? 0.55 : 1) * (p.slowT > 0 ? 0.62 : 1);
       p.vx = dx * speed; p.vz = dz * speed;
       if (input.jump && p.onGround) { p.vy = 7.4; p.onGround = false; emit('jump'); }
       dx = p.vx * dt; dz = p.vz * dt;
-      const steps = Math.max(1, Math.ceil(Math.hypot(dx, dz) / 0.2));
+      const steps = Math.max(1, Math.ceil(Math.hypot(dx, dz) / (indoors ? .10 : .20)));
       const sx = dx / steps, sz = dz / steps;
       const air = !p.onGround;
       const ok = (nx, nz, ny, reach) => finite(ny) && ny <= p.y + reach && !world.blocked(nx, nz, ny);
